@@ -97,9 +97,9 @@ class ModelComparator:
         y_pred_student = np.array(student_predictions)
         y_pred_birdnet = np.array(birdnet_predictions)
         
-        # Get unique classes (after filtering)
-        all_classes = sorted(list(set(ground_truth + student_predictions + birdnet_predictions)))
-        logger.info(f"Classes in analysis: {all_classes}")
+        # Get unique classes from the ground truth ONLY to ensure metrics are calculated on the correct set of classes
+        all_classes = sorted(list(set(ground_truth)))
+        logger.info(f"Classes in analysis (derived from ground truth): {all_classes}")
         
         # Calculate metrics for both models
         student_metrics = self._calculate_metrics(y_true, y_pred_student, all_classes)

@@ -13,7 +13,7 @@ omegaconf
 tqdm
 librosa
 torchsummary==1.5.1
-birdnetlib==0.18.0
+birdnetlib==0.0.18
 tensorflow>=2.8.0
 tflite-runtime
 ffmpeg-python

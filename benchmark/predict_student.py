@@ -34,7 +34,7 @@ class StudentModelPredictor:
     
     def __init__(self, 
                  model_path: str,
-                 config_path: str,
+                 model_config: DictConfig,  # CHANGED: Pass Hydra config directly
                  device: str = "auto",
                  confidence_threshold: float = 0.1,
                  force_bird_prediction: bool = False):
@@ -43,13 +43,13 @@ class StudentModelPredictor:
         
         Args:
             model_path: Path to trained model file
-            config_path: Path to model configuration file
+            model_config: Hydra config for the student model (cfg.student_model)
             device: Device to run model on ("auto", "cpu", "cuda")
             confidence_threshold: Minimum confidence threshold
             force_bird_prediction: If True, always predict best bird species instead of no_birds (for birds-only mode)
         """
         self.model_path = model_path
-        self.config_path = config_path
+        self.config = model_config  # Use the passed config
         self.confidence_threshold = confidence_threshold
         self.force_bird_prediction = force_bird_prediction
         
@@ -72,21 +72,26 @@ class StudentModelPredictor:
         
         logger.info(f"Using device: {self.device}")
         
-        # Load configuration
-        self.config = self._load_config()
+        # Load configuration - REMOVED, config is now passed directly
+        # self.config = self._load_config()
         
         # Load model
         self.model = self._load_model()
         
         # Extract class names
-        self.class_names = self.config.dataset.allowed_bird_classes + ["no_birds"]
+        # Use the config passed to the predictor, which respects Hydra overrides
+        self.class_names = list(self.config.classes.allowed_species)
+        if self.config.classes.has_no_birds_class:
+            self.class_names.append(self.config.classes.no_birds_label)
         
         logger.info(f"Student model initialized with {len(self.class_names)} classes")
         logger.info(f"Classes: {self.class_names}")
         logger.info(f"Confidence threshold: {confidence_threshold}")
     
     def _load_config(self) -> DictConfig:
-        """Load model configuration."""
+        """DEPRECATED: Load model configuration."""
+        # This method is no longer used as config is passed directly.
+        # Kept for potential backward compatibility if ever needed.
         try:
             config = OmegaConf.load(self.config_path)
             logger.info(f"Loaded configuration from: {self.config_path}")
@@ -98,24 +103,27 @@ class StudentModelPredictor:
     def _load_model(self) -> torch.nn.Module:
         """Load trained model."""
         try:
-            # Extract model parameters from config
-            model_config = self.config.model
+            # Extract model parameters from the passed Hydra config
+            model_config = self.config
+            
+            # Convert matchbox config to a regular dict to allow modifications inside the model constructor
+            matchbox_config_dict = OmegaConf.to_container(model_config.architecture.matchbox, resolve=True)
             
             # Initialize model with proper parameters
             model = Improved_Phi_GRU_ATT(
-                num_classes=model_config.num_classes,
-                spectrogram_type=model_config.spectrogram_type,
-                sample_rate=self.config.dataset.sample_rate,
-                n_mel_bins=model_config.n_mel_bins,
-                n_linear_filters=model_config.n_linear_filters,
-                f_min=self.config.dataset.lowcut,
-                f_max=self.config.dataset.highcut,
-                hidden_dim=model_config.hidden_dim,
-                n_fft=model_config.n_fft,
-                hop_length=model_config.hop_length,
-                matchbox=model_config.matchbox,
-                breakpoint=model_config.matchbox.breakpoint,
-                transition_width=model_config.matchbox.transition_width
+                num_classes=model_config.architecture.num_classes, # CORRECTED
+                spectrogram_type=model_config.architecture.spectrogram_type,
+                sample_rate=model_config.preprocessing.sample_rate,
+                n_mel_bins=model_config.architecture.n_mel_bins,
+                n_linear_filters=model_config.architecture.n_linear_filters,
+                f_min=model_config.preprocessing.lowcut,
+                f_max=model_config.preprocessing.highcut,
+                hidden_dim=model_config.architecture.hidden_dim,
+                n_fft=model_config.architecture.n_fft,
+                hop_length=model_config.architecture.hop_length,
+                matchbox=matchbox_config_dict,
+                breakpoint=model_config.architecture.matchbox.breakpoint,
+                transition_width=model_config.architecture.matchbox.transition_width
             )
             
             # Load state dict - ALWAYS load on CPU first to avoid CUDA device mismatch
@@ -127,7 +135,13 @@ class StudentModelPredictor:
             else:
                 state_dict = checkpoint
                 
-            model.load_state_dict(state_dict)
+            # Load weights tolerating spectrogram param differences across versions
+            load_result = model.load_state_dict(state_dict, strict=False)
+            if len(load_result.missing_keys) > 0 or len(load_result.unexpected_keys) > 0:
+                logger.warning(
+                    f"Loaded checkpoint with non-strict matching. Missing keys: {load_result.missing_keys}; "
+                    f"Unexpected keys: {load_result.unexpected_keys}"
+                )
             
             # Set to evaluation mode and move to device
             model.eval()
@@ -310,18 +324,21 @@ class StudentModelPredictor:
                 
                 # Apply threshold logic with force_bird_prediction support
                 if self.force_bird_prediction:
-                    # In birds-only mode, never predict no_birds
-                    # Find best bird species (exclude last class which is "no_birds")
-                    bird_probabilities = probabilities[0][:-1]  # Exclude no_birds
-                    if len(bird_probabilities) > 0:
-                        bird_confidence, bird_idx = torch.max(bird_probabilities, 0)
-                        predicted_class = self.class_names[bird_idx.item()]
-                        confidence = bird_confidence.item()
-                        predicted_idx = bird_idx.item()
-                        logger.debug(f"Force bird prediction: {predicted_class} with confidence {confidence:.3f}")
+                    # In birds-only mode, always predict the best bird species.
+                    # This logic assumes 'no_birds' is the last class in the list.
+                    bird_probabilities = probabilities[0, :-1]
+                    
+                    if bird_probabilities.shape[0] > 0:
+                        best_bird_confidence, best_bird_idx = torch.max(bird_probabilities, 0)
+                        predicted_class = self.class_names[best_bird_idx.item()]
+                        confidence = best_bird_confidence.item()
+                        predicted_idx = best_bird_idx.item()
+                        logger.debug(f"Force bird prediction: Selected '{predicted_class}' with confidence {confidence:.4f}")
                     else:
-                        # Fallback if no bird classes available
+                        # Fallback if for some reason there are no bird classes
+                        logger.warning("Force bird prediction enabled, but no bird classes found. Falling back to default.")
                         predicted_class = self.class_names[predicted_idx]
+
                 elif confidence >= self.confidence_threshold:
                     # Standard threshold logic
                     predicted_class = self.class_names[predicted_idx]
@@ -444,7 +461,7 @@ def main(cfg: DictConfig) -> None:
     # Initialize predictor
     predictor = StudentModelPredictor(
         model_path=os.path.join(original_cwd, cfg.benchmark.paths.student_model),
-        config_path=os.path.join(original_cwd, cfg.benchmark.paths.student_config),
+        model_config=cfg.student_model,  # Pass the correct Hydra config node
         device=cfg.student_model.inference.device,
         confidence_threshold=cfg.student_model.inference.confidence_threshold,
         force_bird_prediction=force_bird_prediction

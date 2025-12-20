@@ -87,6 +87,11 @@ class BirdNETPredictor:
         self.temp_species_file = "temp_species_list.txt"
         self.species_list_path = self._create_species_list(target_species)
         
+        # If species list creation failed, don't use custom species list
+        if self.species_list_path is None:
+            logger.warning("Species list creation failed, using default BirdNET analyzer")
+            self.species_list_path = None
+        
         # Initialize BirdNET analyzer with custom species list
         # Apply UTF-8 patch for international characters
         import locale
@@ -105,9 +110,34 @@ class BirdNETPredictor:
         # Apply patch and initialize analyzer
         builtins.open = utf8_open
         try:
-            self.analyzer = Analyzer(
-                custom_species_list_path=self.species_list_path
-            )
+            # Try custom species list first if available
+            try:
+                if self.species_list_path and self.model_path:
+                    self.analyzer = Analyzer(
+                        custom_species_list_path=self.species_list_path,
+                        classifier_model_path=self.model_path
+                    )
+                    logger.info(f"BirdNET using custom model and species list")
+                elif self.species_list_path:
+                    self.analyzer = Analyzer(
+                        custom_species_list_path=self.species_list_path
+                    )
+                    logger.info(f"BirdNET using custom species list: {self.species_list_path}")
+                elif self.model_path:
+                    self.analyzer = Analyzer(classifier_model_path=self.model_path)
+                    logger.info(f"BirdNET using custom model, default species list")
+                else:
+                    self.analyzer = Analyzer()
+                    logger.info(f"BirdNET using completely default configuration")
+            except Exception as e:
+                logger.warning(f"BirdNET analyzer initialization failed ({e}), falling back to default")
+                # Fallback to completely default analyzer
+                try:
+                    self.analyzer = Analyzer()
+                    logger.info(f"BirdNET using fallback default configuration")
+                except Exception as e2:
+                    logger.error(f"Even default BirdNET analyzer failed: {e2}")
+                    raise
         finally:
             # Restore original open function
             builtins.open = original_open
@@ -130,28 +160,29 @@ class BirdNETPredictor:
     
     def _create_species_list(self, species_labels):
         """Create temporary species list file for BirdNET filtering"""
-        species_mapping = {
-            'Bubo_bubo': 'Bubo bubo_Eurasian Eagle-Owl',
-            'Apus_apus': 'Apus apus_Common Swift', 
-            'Certhia_familiaris': 'Certhia familiaris_Eurasian Treecreeper',
-            'Certhia_brachydactyla': 'Certhia brachydactyla_Short-toed Treecreeper',
-            'Emberiza_cia': 'Emberiza cia_Rock Bunting',
-            'Lophophanes_cristatus': 'Lophophanes cristatus_Crested Tit',
-            'Periparus_ater': 'Periparus ater_Coal Tit',
-            'Poecile_montanus': 'Poecile montanus_Willow Tit',
-            'no_birds': 'no_birds'  # Keep as is for no_birds
-        }
+        # Import species mapping from external file
+        from species_mapping import BIRDNET_SPECIES_MAPPING
+        species_mapping = BIRDNET_SPECIES_MAPPING
         
         species_list_content = []
         for label in species_labels:
             if label in species_mapping:
                 if label != 'no_birds':  # Don't add no_birds to the species list
                     species_list_content.append(species_mapping[label])
+                    logger.debug(f"Added to species list: {label} -> {species_mapping[label]}")
+            else:
+                logger.warning(f"Species {label} not found in mapping")
+        
+        if not species_list_content:
+            logger.error("No valid species found for BirdNET species list!")
+            return None
         
         # Write to temporary file
         with open(self.temp_species_file, 'w') as f:
             for species in species_list_content:
                 f.write(f"{species}\n")
+        
+        logger.info(f"Created species list with {len(species_list_content)} species: {species_list_content}")
         
         return self.temp_species_file
     
@@ -360,57 +391,43 @@ class BirdNETPredictor:
             
             # Determine top prediction with proper threshold logic
             if self.force_bird_prediction:
-                # Birds-only mode: always predict best bird species regardless of threshold
-                # First try to get detections with current threshold
-                if species_confidences:
-                    # We have detections above threshold, use them
-                    top_species = max(species_confidences.keys(), key=lambda x: species_confidences[x])
-                    top_confidence = species_confidences[top_species]
-                    predicted_class = top_species
-                    final_confidence = top_confidence
-                    logger.debug(f"Bird-only prediction (above threshold): {predicted_class} with confidence {final_confidence:.3f}")
-                else:
-                    # No detections above threshold, get ALL detections to find best bird
-                    recording_all = Recording(
-                        self.analyzer,
-                        temp_file,
-                        min_conf=0.001  # Very low threshold to get all possible detections
-                    )
-                    recording_all.lat = None
-                    recording_all.lon = None
-                    recording_all.date = None
-                    recording_all.week = -1
-                    recording_all.analyze()
-                    
-                    # Find best detection among target species only
-                    all_species_confidences = {}
-                    for detection in recording_all.detections:
-                        scientific_name = detection['scientific_name']
+                # Birds-only mode: find the best prediction among target species only.
+                all_species_confidences = {}
+                # To ensure we get all scores, re-run analysis with a very low threshold
+                recording_all = Recording(
+                    self.analyzer,
+                    temp_file,
+                    min_conf=0.001
+                )
+                recording_all.lat = None
+                recording_all.lon = None
+                recording_all.analyze()
+
+                for detection in recording_all.detections:
+                    project_species = detection['scientific_name'].replace(' ', '_')
+                    if project_species in self.target_species:
                         confidence = detection['confidence']
-                        project_species = scientific_name.replace(' ', '_')
-                        
-                        # Only consider target species (excluding no_birds)
-                        if project_species in self.target_species and project_species != "no_birds":
-                            if project_species not in all_species_confidences or confidence > all_species_confidences[project_species]:
-                                all_species_confidences[project_species] = confidence
-                    
-                    if all_species_confidences:
-                        # Choose species with highest confidence, even if very low
-                        predicted_class = max(all_species_confidences.keys(), key=lambda x: all_species_confidences[x])
-                        final_confidence = all_species_confidences[predicted_class]
-                        logger.debug(f"Bird-only prediction (below threshold): {predicted_class} with confidence {final_confidence:.4f}")
+                        if project_species not in all_species_confidences or confidence > all_species_confidences[project_species]:
+                            all_species_confidences[project_species] = confidence
+
+                if all_species_confidences:
+                    # Choose the target species with the highest confidence
+                    predicted_class = max(all_species_confidences, key=all_species_confidences.get)
+                    final_confidence = all_species_confidences[predicted_class]
+                    logger.debug(f"Force bird prediction: Selected '{predicted_class}' with confidence {final_confidence:.4f}")
+                else:
+                    # Fallback: if no target species are detected at all, choose one randomly
+                    # This prevents bias towards a single class in case of pure noise.
+                    import random
+                    bird_species = [s for s in self.target_species if s != "no_birds"]
+                    if bird_species:
+                        predicted_class = random.choice(bird_species)
+                        final_confidence = 0.001
+                        logger.debug(f"Force bird prediction (random fallback): Selected '{predicted_class}'")
                     else:
-                        # Absolute fallback: randomly choose from target species to avoid bias
-                        import random
-                        bird_species = [s for s in self.target_species if s != "no_birds"]
-                        if bird_species:
-                            predicted_class = random.choice(bird_species)
-                            final_confidence = 0.001
-                            logger.debug(f"Bird-only prediction (random fallback): {predicted_class} with minimal confidence")
-                        else:
-                            predicted_class = "no_birds"
-                            final_confidence = 0.0
-                            logger.warning("No bird species available for force prediction")
+                        predicted_class = "no_birds" # Should not happen in this mode
+                        final_confidence = 0.0
+
             else:
                 # Standard mode with no_birds: use threshold logic
                 if species_confidences:

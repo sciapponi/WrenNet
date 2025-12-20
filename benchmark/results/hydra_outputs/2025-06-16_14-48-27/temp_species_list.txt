@@ -1,8 +1,0 @@
-Bubo bubo_Eurasian Eagle-Owl
-Certhia familiaris_Eurasian Treecreeper
-Apus apus_Common Swift
-Certhia brachydactyla_Short-toed Treecreeper
-Emberiza cia_Rock Bunting
-Lophophanes cristatus_Crested Tit
-Periparus ater_Coal Tit
-Poecile montanus_Willow Tit

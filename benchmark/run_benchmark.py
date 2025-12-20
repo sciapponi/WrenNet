@@ -144,10 +144,18 @@ def discover_audio_files(cfg: DictConfig, original_cwd: str) -> Tuple[List[Dict]
     if os.path.exists(bird_dataset_path):
         logger.info(f"Scanning bird dataset: {bird_dataset_path}")
         
+        # Get the list of allowed species from the config to filter the ground truth
+        allowed_species = cfg.student_model.classes.allowed_species
+        logger.info(f"Filtering ground truth for allowed species: {allowed_species}")
+        
         for species_dir in os.listdir(bird_dataset_path):
             species_path = os.path.join(bird_dataset_path, species_dir)
             
             if not os.path.isdir(species_path) or species_dir.startswith('.'):
+                continue
+            
+            # ONLY process species that the student model was trained on
+            if species_dir not in allowed_species:
                 continue
             
             logger.info(f"Processing species: {species_dir}")
@@ -186,10 +194,8 @@ def discover_audio_files(cfg: DictConfig, original_cwd: str) -> Tuple[List[Dict]
     else:
         logger.warning(f"Bird dataset directory not found: {bird_dataset_path}")
     
-    # Process no_birds category if not excluded
-    exclude_no_birds = cfg.benchmark.mode.get('exclude_no_birds_from_ground_truth', False)
-    
-    if not exclude_no_birds:
+    # Process no_birds category if not in birds_only mode
+    if not cfg.benchmark.mode.get('birds_only', False):
         no_birds_path = os.path.join(original_cwd, cfg.benchmark.paths.get('no_birds_dir', 'augmented_dataset/no_birds'))
         
         if os.path.exists(no_birds_path):
@@ -229,7 +235,7 @@ def discover_audio_files(cfg: DictConfig, original_cwd: str) -> Tuple[List[Dict]
         else:
             logger.warning(f"No_birds directory not found: {no_birds_path}")
     else:
-        logger.info("🎯 BIRDS-ONLY MODE: Excluding no_birds samples from ground truth")
+        logger.info("🎯 BIRDS-ONLY MODE: Excluding 'no_birds' samples from the test set.")
         
     # Verify working directory exists
     if not os.path.exists(original_cwd):
@@ -289,12 +295,12 @@ def run_student_predictions(cfg: DictConfig, ground_truth_df: pd.DataFrame, orig
         from benchmark.predict_student import StudentModelPredictor, predict_from_dataframe
         
         # Check if birds-only mode is enabled
-        force_bird_prediction = cfg.benchmark.mode.get('exclude_no_birds_from_ground_truth', False)
+        force_bird_prediction = cfg.benchmark.mode.get('birds_only', False)
         
         # Initialize predictor
         predictor = StudentModelPredictor(
             model_path=os.path.join(original_cwd, cfg.benchmark.paths.student_model),
-            config_path=os.path.join(original_cwd, cfg.benchmark.paths.student_config),
+            model_config=cfg.student_model,  # CORRECTED: Pass the Hydra config node
             device=cfg.student_model.inference.device,
             confidence_threshold=cfg.student_model.inference.confidence_threshold,
             force_bird_prediction=force_bird_prediction
@@ -355,15 +361,25 @@ def run_birdnet_predictions(cfg: DictConfig, ground_truth_df: pd.DataFrame, orig
     try:
         from benchmark.predict_birdnet import BirdNETPredictor, predict_from_dataframe
         
-        # Use the larger FP32 classification model explicitly
-        model_fp32_path = os.path.join(
-            original_cwd,
-            "analyzer",
-            "BirdNET_GLOBAL_6K_V2.4_Model_FP32.tflite"
-        )
+        # Use custom model path if specified, otherwise use default
+        model_fp32_path = None
+        if cfg.birdnet.get('model_path', None):
+            model_fp32_path = os.path.join(original_cwd, cfg.birdnet.model_path)
+        else:
+            # Try default path but don't fail if it doesn't exist
+            default_model_path = os.path.join(
+                original_cwd,
+                "analyzer",
+                "BirdNET_GLOBAL_6K_V2.4_Model_FP32.tflite"
+            )
+            if os.path.exists(default_model_path):
+                model_fp32_path = default_model_path
+                logger.info(f"Using default BirdNET model: {model_fp32_path}")
+            else:
+                logger.info("No custom model specified, using BirdNET default")
         
         # Check if birds-only mode is enabled
-        force_bird_prediction = cfg.benchmark.mode.get('exclude_no_birds_from_ground_truth', False)
+        force_bird_prediction = cfg.benchmark.mode.get('birds_only', False)
         
         # Initialize predictor with aligned preprocessing parameters
         predictor = BirdNETPredictor(

@@ -452,7 +452,12 @@ class DistillationTrainer:
         position_in_cycle = (epoch_in_alt_phase - 1) % cycle_len
 
         if position_in_cycle < main_opt_epochs:
-            return OptimizationPhase.MAIN_ONLY
+            # Check if we should use JOINT instead of MAIN_ONLY
+            force_joint_instead_of_main = alt_opt_config.get('force_joint_instead_of_main', False)
+            if force_joint_instead_of_main:
+                return OptimizationPhase.JOINT
+            else:
+                return OptimizationPhase.MAIN_ONLY
         else:
             return OptimizationPhase.FILTER_ONLY
             
@@ -1477,6 +1482,7 @@ INTERPRETATION:
     def test(self):
         """Test the model and generate metrics"""
         logger.info("Starting testing...")
+        self._unfreeze_main_network()
         self.model.eval()
         
         all_preds = []
