@@ -1,6 +1,0 @@
-audio_path,ground_truth,birdnet_prediction,birdnet_confidence,birdnet_detections,birdnet_all_species,birdnet_preprocessing
-../bird_sound_dataset/Apus_apus/XC602216-swift-4705D03.mp3,Apus_apus,Apus_apus,0.7564879655838013,1,{'Apus_apus': 0.7564879655838013},extract_calls
-../bird_sound_dataset/Bubo_bubo/XC837567-2022.02.28-23h08-Grand-duc-mâle-chant.mp3,Bubo_bubo,Bubo_bubo,0.9828914403915405,1,{'Bubo_bubo': 0.9828914403915405},extract_calls
-../bird_sound_dataset/Certhia_familiaris/XC703066-cerfam 2 halaševo.mp3,Certhia_familiaris,Certhia_familiaris,0.9863022565841675,1,{'Certhia_familiaris': 0.9863022565841675},extract_calls
-../bird_sound_dataset/Poecile_montanus/granmeis_call150312-007StrbktSNI.mp3,Poecile_montanus,Poecile_montanus,0.9288609027862549,1,{'Poecile_montanus': 0.9288609027862549},extract_calls
-../augmented_dataset/no_birds/empty_0421.wav,no_birds,no_birds,0.0,0,{},extract_calls

@@ -1,5 +1,0 @@
-Class,Support,Student_Precision,Student_Recall,Student_F1,BirdNET_Precision,BirdNET_Recall,BirdNET_F1,Precision_Diff,Recall_Diff,F1_Diff
-Apus_apus,1,1.0000,1.0000,1.0000,1.0000,1.0000,1.0000,+0.0000,+0.0000,+0.0000
-Bubo_bubo,2,1.0000,1.0000,1.0000,1.0000,1.0000,1.0000,+0.0000,+0.0000,+0.0000
-Certhia_familiaris,3,1.0000,0.6667,0.8000,1.0000,1.0000,1.0000,+0.0000,+0.3333,+0.2000
-Poecile_montanus,2,0.6667,1.0000,0.8000,1.0000,1.0000,1.0000,+0.3333,+0.0000,+0.2000

@@ -1,7 +1,0 @@
-[2025-06-20 17:05:33,847][__main__][INFO] - ============================================================
-[2025-06-20 17:05:33,848][__main__][INFO] - 🔬 STATISTICAL ANALYSIS MODE
-[2025-06-20 17:05:33,849][__main__][INFO] - ============================================================
-[2025-06-20 17:05:33,849][__main__][INFO] - 🔬 RUNNING STATISTICAL ANALYSIS...
-[2025-06-20 17:05:35,651][matplotlib.font_manager][INFO] - generated new fontManager
-[2025-06-20 17:05:36,360][__main__][ERROR] - Statistical analysis failed: calculate_benchmark_statistical_requirements() got an unexpected keyword argument 'num_classes'
-[2025-06-20 17:05:36,360][__main__][ERROR] - ❌ Statistical analysis failed!

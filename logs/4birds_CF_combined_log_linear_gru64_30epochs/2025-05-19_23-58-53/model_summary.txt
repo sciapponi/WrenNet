@@ -1,6 +1,0 @@
-Model: models.Improved_Phi_GRU_ATT
-Total parameters: 53,256
-Trainable parameters: 53,256
-
-Best validation accuracy: 71.16%
-Test accuracy: 70.40%
