@@ -1,0 +1,4 @@
+dependencies:
+  espressif/esp-dl: "*"
+  espressif/esp-dsp: "^1.7.0"
+  idf: ">=5.0"
