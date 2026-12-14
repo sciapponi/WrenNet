@@ -293,89 +293,87 @@ distillation:
 
 ### Workflow Steps
 
+All distillation settings live in [`config/distillation.yaml`](config/distillation.yaml), which extends `config/base.yaml`.
+`train_distillation.py` loads it by default; any `key=value` argument is a Hydra override of that file.
+
 #### Step 1: Extract Soft Labels from BirdNET
 ```bash
-# Extract for all species in distillation/species.txt
-python extract_soft_labels.py --output_path soft_labels_complete
-
-# Extract for custom species subset
-python extract_soft_labels.py \
-  --species_list distillation/species_4.txt \
-  --output_path soft_labels_4_classes
+# python extract_soft_labels.py <dataset_dir> <output_dir> [--species-list FILE] [--confidence 0.05]
+python extract_soft_labels.py data/bird_sound_dataset soft_labels_complete \
+  --species-list distillation/species.txt
 ```
+- The classes of the soft labels are the species folders of `<dataset_dir>` (plus a final `non-bird` class).
+- `--species-list` is the BirdNET species filter (`Scientific name_Common name`, one per line); it should contain every species folder of the dataset.
+- The output folder contains `soft_labels.json` and `soft_labels_metadata.json`.
 
 #### Step 2: Train with Distillation
 ```bash
-# Standard knowledge distillation
-python train_distillation.py --config-name=distillation_config
+# Default: focal loss + distillation, settings from config/distillation.yaml
+python train_distillation.py
 
-# Focal loss + distillation (for imbalanced data)
-python train_distillation.py --config-name=focal_loss_config
+# Override any value from the command line
+python train_distillation.py \
+  trainer.max_epochs=50 \
+  losses.distillation.alpha=0.7 \
+  losses.distillation.temperature=4.0
 
-# Pure focal loss (no teacher model needed)
-python train_distillation.py --config-name=pure_focal_config
+# Plain distillation (no focal loss)
+python train_distillation.py losses.focal.enabled=false
 
-# Adaptive focal for severe imbalance
-python train_distillation.py --config-name=adaptive_focal_config
-
-# With custom parameters
-python train_distillation.py --config-name=focal_loss_config \
-  training.alpha=0.7 \
-  training.temperature=4.0 \
-  training.epochs=50
+# Focal loss only (no teacher)
+python train_distillation.py losses.distillation.enabled=false distillation.enabled=false
 ```
 
 ### Custom Species Training
-To train on a subset of species:
+To train on a subset of species you do **not** need to re-extract soft labels: soft labels extracted on the full
+dataset are filtered and re-ordered automatically, by species name, to match the classes you train on.
 
-1. **Create Species List:**
-   ```bash
-   # Create distillation/species_custom.txt
-   echo "Poecile montanus" > distillation/species_custom.txt
-   echo "Certhia familiaris" >> distillation/species_custom.txt
-   echo "Apus apus" >> distillation/species_custom.txt
-   echo "Bubo bubo" >> distillation/species_custom.txt
-    ```
+1. **Make sure soft labels exist** for a dataset that contains your species (Step 1). Re-extract only if a species
+   is missing; training stops with an explicit error listing the missing classes.
 
-2. **Extract Matching Soft Labels:**
-    ```bash
-    python extract_soft_labels.py \
-     --species_list distillation/species_custom.txt \
-     --output_path soft_labels_custom
-   ```
-
-3. **Update Configuration:**
+2. **Choose the classes**, either by editing `config/distillation.yaml`:
    ```yaml
-  # config/distillation.yaml
-   dataset:
-     soft_labels_path: "soft_labels_custom"
-     allowed_bird_classes: ["Poecile_montanus", "Certhia_familiaris", "Apus_apus", "Bubo_bubo"]
-   ```
+   # config/distillation.yaml
+   data:
+     allowed_bird_classes:        # folder names in data.bird_data_dir
+       - Poecile_montanus
+       - Certhia_familiaris
+       - Apus_apus
+       - Bubo_bubo
 
-4. **Train:**
+   distillation:
+     soft_labels_path: soft_labels_complete
+   ```
+   or from the command line, without touching any file:
    ```bash
-   # Standard distillation
-   python train_distillation.py --config-name=distillation_config
-   
-   # Or with focal loss for imbalanced custom species
-   python train_distillation.py --config-name=focal_loss_config
+   python train_distillation.py \
+     'data.allowed_bird_classes=[Poecile_montanus,Certhia_familiaris,Apus_apus,Bubo_bubo]' \
+     distillation.soft_labels_path=soft_labels_complete
    ```
 
-### Available Configuration Files
+3. **Do not set `model.params.num_classes`**: it is computed from the data (number of species + 1 for `non-bird`).
 
-The distillation system includes eight comprehensive configuration files:
+4. To keep several subsets side by side, copy `config/distillation.yaml` to e.g. `config/my_species.yaml`
+   (keep `defaults: [base]`) and run `python train_distillation.py --config-name my_species`.
 
-| Configuration File | Purpose | Use Case |
-|-------------------|---------|----------|
-| `distillation_config.yaml` | Standard knowledge distillation | Balanced datasets with teacher model |
-| `focal_loss_config.yaml` | Focal + distillation | Imbalanced data with teacher model |
-| `pure_focal_config.yaml` | Pure focal loss | Imbalanced data without teacher model |
-| `adaptive_focal_config.yaml` | Adaptive focal | Severe imbalance (1:100+ ratio) |
-| `manual_weights_config.yaml` | Manual class weights | Custom weight specification |
-| `test_distillation.yaml` | Testing configuration | Quick testing and validation |
-| `test_split_fix.yaml` | Test with focal | Development with focal distillation |
+### Configuration Files
+
+`train_distillation.py` and `python -m birds_distillation_edge.cli.train` read only from [`config/`](config/):
+
+| Configuration File | Purpose |
+|-------------------|---------|
+| `config/base.yaml` | All defaults (supervised training) |
+| `config/distillation.yaml` | Knowledge distillation (focal + KD), extends `base` |
+| `config/debug.yaml` | Small/fast run for debugging |
+
+> **Legacy configs:** the files in `distillation/configs/` (`distillation_config.yaml`, `focal_loss_config.yaml`,
+> `pure_focal_config.yaml`, ...) use the pre-refactoring schema (`training.*`, `loss.*`) and are **not** loaded by the
+> current trainer. They are kept only as a record of past experiments. The sections below that reference them
+> describe the old pipeline.
 
 ## Advanced Loss Functions: Focal Loss
+
+> ⚠️ **Legacy:** this section documents the pre-refactoring pipeline (`distillation/configs/*`). For the current trainer use `config/distillation.yaml` and the `losses.*` keys — see [Workflow Steps](#workflow-steps).
 
 ### 🎯 **Overview**
 
@@ -904,7 +902,9 @@ comparison:
   plot_style: "seaborn"
 ```
 
-### Knowledge Distillation Configuration (`config/distillation.yaml`)
+### Knowledge Distillation Configuration (legacy)
+
+> ⚠️ **Legacy:** this section documents the pre-refactoring pipeline (`distillation/configs/*`). For the current trainer use `config/distillation.yaml` and the `losses.*` keys — see [Workflow Steps](#workflow-steps).
 
 #### Standard Distillation (`distillation_config.yaml`)
 ```yaml
