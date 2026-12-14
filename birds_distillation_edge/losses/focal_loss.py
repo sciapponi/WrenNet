@@ -1,6 +1,8 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+
+from .teacher_target import birdnet_teacher_distribution, masked_kl
 import numpy as np
 from typing import Union, List
 from omegaconf import ListConfig
@@ -148,9 +150,11 @@ class FocalDistillationLoss(nn.Module):
         
         # Soft loss (KL divergence with teacher's soft labels)
         student_soft = F.log_softmax(student_logits / self.temperature, dim=1)
-        teacher_soft = F.softmax(teacher_soft_labels / self.temperature, dim=1)
-        
-        loss_soft = self.soft_loss(student_soft, teacher_soft)
+        # BirdNET confidences are not logits: build a proper target (see teacher_target.py)
+        teacher_soft, teacher_valid = birdnet_teacher_distribution(
+            teacher_soft_labels, self.temperature
+        )
+        loss_soft = masked_kl(student_soft, teacher_soft, teacher_valid)
         
         # Scale soft loss by temperature^2 (standard practice)
         loss_soft = loss_soft * (self.temperature ** 2)
