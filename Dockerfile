@@ -23,7 +23,8 @@ RUN pip config set global.retries 3
 RUN python -m pip install --upgrade pip setuptools wheel
 
 # Install PyTorch separately to ensure compatibility with system CUDA if needed
-RUN pip install --no-cache-dir --timeout 300 torch torchvision torchaudio 
+# Pinned: torchaudio>=2.9 removed torchaudio.sox_effects (used in data/bird_dataset.py)
+RUN pip install --no-cache-dir --timeout 300 torch==2.5.1 torchvision==0.20.1 torchaudio==2.5.1
 
 # Explicitly install TensorFlow for BirdNET-Analyzer
 RUN pip install --no-cache-dir --timeout 600 tensorflow
