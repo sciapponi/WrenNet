@@ -118,6 +118,11 @@ class DistillationBirdSoundDataset:
         
         # Load soft labels first
         self._load_soft_labels()
+
+        # Remap teacher classes onto the classes actually trained on
+        # (allowed_bird_classes order + trailing non-bird), matched by species name.
+        self._build_class_remap(dataset_kwargs.get("bird_data_dir"),
+                                dataset_kwargs.get("allowed_bird_classes"))
         
         # Create the underlying dataset using dataset_factory
         self.base_dataset = create_combined_dataset(**dataset_kwargs)
@@ -154,6 +159,55 @@ class DistillationBirdSoundDataset:
         logger.info(f"Loaded soft labels for {len(self.soft_labels_data)} files")
         logger.info(f"Teacher confidence threshold: {self.soft_labels_metadata.get('confidence_threshold', 'Unknown')}")
     
+    @staticmethod
+    def _norm(name):
+        return str(name).replace('_', ' ').strip().lower()
+
+    def _build_class_remap(self, bird_data_dir, allowed_bird_classes):
+        """Select/reorder soft-label columns so they match the hard-label indices.
+
+        Hard labels come from create_combined_dataset: index i = allowed_bird_classes[i],
+        index len(allowed) = non-bird. Teacher columns follow metadata['target_species'].
+        """
+        self.teacher_num_classes = self.num_classes
+        self.soft_label_indices = None
+        teacher_species = self.soft_labels_metadata.get('target_species')
+        if not teacher_species:
+            logger.warning("No 'target_species' in soft label metadata: cannot remap classes.")
+            return
+
+        classes = list(allowed_bird_classes) if allowed_bird_classes else None
+        if not classes and bird_data_dir and os.path.isdir(bird_data_dir):
+            # Same discovery as create_combined_dataset
+            classes = [d for d in os.listdir(bird_data_dir)
+                       if os.path.isdir(os.path.join(bird_data_dir, d))]
+        if not classes:
+            return
+
+        teacher_idx = {self._norm(n): i for i, n in enumerate(teacher_species)}
+        missing = [c for c in classes if self._norm(c) not in teacher_idx]
+        if missing:
+            raise ValueError(
+                f"Classes not present in soft labels {self.soft_labels_path}: {missing}. "
+                "Re-run extract_soft_labels.py on a dataset containing these species."
+            )
+        non_bird = teacher_idx.get('non-bird')
+        self.soft_label_indices = [teacher_idx[self._norm(c)] for c in classes]
+        self.soft_label_indices.append(non_bird if non_bird is not None else -1)
+        self.target_classes = list(classes) + ['non-bird']
+        self.num_classes = len(self.target_classes)
+        logger.info(f"Soft labels remapped from {self.teacher_num_classes} teacher classes "
+                    f"to {self.num_classes} training classes")
+
+    def _remap(self, soft_labels):
+        if self.soft_label_indices is None:
+            return soft_labels
+        out = np.zeros(len(self.soft_label_indices), dtype=np.float32)
+        for new_i, old_i in enumerate(self.soft_label_indices):
+            if 0 <= old_i < len(soft_labels):
+                out[new_i] = soft_labels[old_i]
+        return out
+
     def _get_soft_label(self, file_path):
         """
         Get soft label for a given file path.
@@ -189,20 +243,20 @@ class DistillationBirdSoundDataset:
                 soft_labels = np.array(self.soft_labels_data[rel_path], dtype=np.float32)
                 
                 # Ensure we have the correct number of classes
-                if len(soft_labels) != self.num_classes:
+                if len(soft_labels) != self.teacher_num_classes:
                     # If somehow we have a different number of classes, pad or truncate
-                    if len(soft_labels) < self.num_classes:
+                    if len(soft_labels) < self.teacher_num_classes:
                         # Pad with zeros for missing classes
-                        padded = np.zeros(self.num_classes, dtype=np.float32)
+                        padded = np.zeros(self.teacher_num_classes, dtype=np.float32)
                         padded[:len(soft_labels)] = soft_labels
                         soft_labels = padded
                     else:
                         # Truncate if more than expected
-                        soft_labels = soft_labels[:self.num_classes]
+                        soft_labels = soft_labels[:self.teacher_num_classes]
                         
             else:
                 # Not found, create default soft labels (zero vector)
-                soft_labels = np.zeros(self.num_classes, dtype=np.float32)
+                soft_labels = np.zeros(self.teacher_num_classes, dtype=np.float32)
 
                 # For non-bird files (from ESC-50, etc.), we can't make assumptions
                 # about which index is the 'non-bird' class without more info.
@@ -214,7 +268,7 @@ class DistillationBirdSoundDataset:
                     logger.info(f"Warning: No soft labels found for {rel_path}")
                     logger.info(f"Using default: zero vector")
             
-            return soft_labels
+            return self._remap(soft_labels)
             
         except Exception as e:
             # Fallback based on file path
@@ -290,6 +344,8 @@ class DistillationBirdSoundDataset:
     
     def get_classes(self):
         """Get list of class names from the soft labels metadata."""
+        if getattr(self, 'soft_label_indices', None) is not None:
+            return self.target_classes
         # The source of truth for classes should be the teacher's labels.
         target_species = self.soft_labels_metadata.get('target_species')
         
