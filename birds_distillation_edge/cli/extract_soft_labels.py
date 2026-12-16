@@ -24,25 +24,27 @@ class SoftLabelExtractor:
     def __init__(
         self,
         species_list_path: Path,
+        dataset_path: Path,
         confidence_threshold: float = 0.05,
     ) -> None:
         self.species_list_path = species_list_path
         self.confidence_threshold = confidence_threshold
         self.analyzer = Analyzer(custom_species_list_path=str(species_list_path))
-        self.target_species = self._load_target_species(species_list_path)
+        self.target_species = self._load_target_species(dataset_path)
         self.species_to_idx = {species: idx for idx, species in enumerate(self.target_species)}
         self.num_classes = len(self.target_species)
         log.info("Loaded %d target species", self.num_classes)
 
-    def _load_target_species(self, species_list_path: Path) -> list[str]:
-        dataset_path = species_list_path.parent / ".." / "bird_sound_dataset_processed"
-        dataset_path = dataset_path.resolve()
-        actual_species: list[str] = []
-        if dataset_path.exists():
-            log.info("Scanning dataset for species directories: %s", dataset_path)
-            for item in dataset_path.iterdir():
-                if item.is_dir() and not item.name.startswith('.'):
-                    actual_species.append(item.name.replace('_', ' '))
+    @staticmethod
+    def _load_target_species(dataset_path: Path) -> list[str]:
+        """Classes = species folders of the dataset (sorted), plus a trailing non-bird class."""
+        if not dataset_path.is_dir():
+            raise FileNotFoundError(f"Dataset directory not found: {dataset_path}")
+        actual_species = sorted(
+            item.name.replace('_', ' ')
+            for item in dataset_path.iterdir()
+            if item.is_dir() and not item.name.startswith('.')
+        )
         actual_species.append("non-bird")
         return actual_species
 
@@ -91,7 +93,7 @@ class SoftLabelExtractor:
         soft_labels_data: dict[str, list[float]] = {}
         failed_files: list[str] = []
 
-        for species_dir in dataset_path.iterdir():
+        for species_dir in sorted(dataset_path.iterdir()):
             if not species_dir.is_dir() or species_dir.name.startswith('.'):
                 continue
             files = [f for f in species_dir.iterdir() if f.is_file()]
@@ -102,7 +104,8 @@ class SoftLabelExtractor:
                 if soft is None:
                     failed_files.append(str(file_path))
                     continue
-                soft_labels_data[file_path.stem] = soft.tolist()
+                # Key must match DistillationBirdSoundDataset lookup: "<Species>/<file>"
+                soft_labels_data[str(file_path.relative_to(dataset_path))] = soft.tolist()
 
         metadata = {
             "num_classes": self.num_classes,
@@ -136,8 +139,9 @@ def parse_args(argv: Iterable[str] | None = None) -> argparse.Namespace:
 def main(argv: Iterable[str] | None = None) -> None:
     args = parse_args(argv)
     configure_logging(args.log_level)
-    extractor = SoftLabelExtractor(args.species_list, args.confidence)
-    output_dir = make_timestamped_dir(args.output)
+    extractor = SoftLabelExtractor(args.species_list, args.dataset, args.confidence)
+    output_dir = ensure_dir(args.output)
+    log.info("Writing soft labels to %s", output_dir)
     extractor.process_dataset(args.dataset, output_dir, args.max_files)
 
 
